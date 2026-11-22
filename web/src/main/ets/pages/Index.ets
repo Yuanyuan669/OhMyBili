@@ -129,6 +129,10 @@ const INJECT_JS: string = `
     }
   }
 
+  function isWebFullscreen() {
+    return document.fullscreenElement || document.webkitFullscreenElement;
+  }
+
   function requestPlayerFullscreen() {
     var v = document.querySelector('video');
     if (!v) { return; }
@@ -148,6 +152,42 @@ const INJECT_JS: string = `
     }
   }
 
+  function setFullscreenButtonVisible(show) {
+    window.__ohmybiliShow = show;
+    var b = window.__ohmybiliFsBtn;
+    if (!b) { return; }
+    b.style.opacity = show ? '1' : '0';
+    b.style.pointerEvents = show ? 'auto' : 'none';
+  }
+
+  function pokeFullscreenButton() {
+    setFullscreenButtonVisible(true);
+    clearTimeout(window.__ohmybiliHide);
+    window.__ohmybiliHide = setTimeout(function () {
+      setFullscreenButtonVisible(false);
+    }, 2500);
+  }
+
+  function hideFullscreenMenu() {
+    if (!isWebFullscreen()) { return; }
+    var all = document.querySelectorAll('div,span,button');
+    for (var i = 0; i < all.length; i++) {
+      var el = all[i];
+      var t = (el.innerText || '').trim();
+      if (t !== '铺满' && t !== '退出全屏') { continue; }
+      var box = el;
+      for (var k = 0; k < 3 && box.parentElement; k++) {
+        var cs = window.getComputedStyle(box);
+        if (cs.position === 'fixed' || cs.position === 'absolute') { break; }
+        box = box.parentElement;
+      }
+      var r = box.getBoundingClientRect();
+      if (r.width > 0 && r.width < 300 && r.height > 0 && r.height < 400) {
+        box.style.display = 'none';
+      }
+    }
+  }
+
   function ensureFullscreenButton() {
     if (!document.body) { return; }
     var v = document.querySelector('video');
@@ -159,36 +199,40 @@ const INJECT_JS: string = `
     if (!b) {
       b = document.createElement('div');
       b.textContent = '全屏';
-      b.style.cssText = 'position:fixed;right:8px;top:45%;' +
-        'z-index:2147483647;width:38px;padding:10px 5px;box-sizing:border-box;' +
-        'border-radius:8px;background:rgba(0,0,0,0.55);color:#fff;font-size:12px;' +
-        'line-height:1.2;text-align:center;';
+      b.style.cssText = 'position:fixed;right:10px;z-index:2147483647;' +
+        'width:44px;padding:8px 4px;box-sizing:border-box;border-radius:8px;' +
+        'background:rgba(0,0,0,0.55);color:#fff;font-size:12px;line-height:1.2;' +
+        'text-align:center;opacity:0;transition:opacity .2s;';
       b.addEventListener('click', function (e) {
         e.preventDefault();
         e.stopPropagation();
         requestPlayerFullscreen();
       }, true);
+      b.addEventListener('touchstart', function (e) {
+        e.stopPropagation();
+      }, true);
       document.body.appendChild(b);
       window.__ohmybiliFsBtn = b;
     }
-    if (document.fullscreenElement || document.webkitFullscreenElement) {
+    if (isWebFullscreen()) {
       b.style.display = 'none';
-    } else {
-      var r = v.getBoundingClientRect();
-      if (r.bottom < 80 || r.top > window.innerHeight - 20) {
-        b.style.display = 'none';
-      } else {
-        var top = Math.max(70, Math.min(r.bottom - 56, window.innerHeight - 60));
-        b.style.top = top + 'px';
-        b.style.display = 'block';
-      }
+      return;
     }
+    var r = v.getBoundingClientRect();
+    if (r.bottom < 80 || r.top > window.innerHeight - 20) {
+      b.style.display = 'none';
+      return;
+    }
+    b.style.display = 'block';
+    b.style.top = Math.max(70, Math.min(r.bottom - 96, window.innerHeight - 60)) + 'px';
+    setFullscreenButtonVisible(!!window.__ohmybiliShow);
   }
 
   function sweep() {
     try {
       hideMasks();
       ensureFullscreenButton();
+      hideFullscreenMenu();
       hidePromoContainer(['浏览方式', '推荐使用']);
       hidePromoContainer(['哔哩哔哩', '感兴趣的视频都在B站']);
       hidePromoContainer(['未能成功跳转客户端', '下载哔哩哔哩App']);
@@ -239,6 +283,8 @@ const INJECT_JS: string = `
   if (document.documentElement) {
     observer.observe(document.documentElement, { childList: true, subtree: true });
   }
+  document.addEventListener('touchstart', pokeFullscreenButton, true);
+  document.addEventListener('click', pokeFullscreenButton, true);
   setInterval(sweep, 1500);
 })();
 `;
@@ -254,9 +300,11 @@ struct Index {
   @State canForward: boolean = false;
   @State errText: string = '';
   @State isFullscreen: boolean = false;
+  @State showExit: boolean = false;
   @State webShown: boolean = true;
   private fullScreenHandler: FullScreenExitHandler | null = null;
   private fullscreenExitAt: number = 0;
+  private exitTimer: number = -1;
 
   aboutToAppear(): void {
     const launchUrl = AppStorage.get<string>('launchUrl');
@@ -348,8 +396,13 @@ struct Index {
 
   private applyFullscreenUI(on: boolean): void {
     this.isFullscreen = on;
-    this.setSystemBars(!on);
+    clearTimeout(this.exitTimer);
+    this.showExit = on;
     if (on) {
+      this.exitTimer = setTimeout(() => {
+        this.showExit = false;
+      }, 2500);
+      this.setSystemBars(!on);
       try {
         this.controller.runJavaScript(
           "window.__ohmybiliLandscape === '0' ? '0' : '1'"
@@ -363,6 +416,7 @@ struct Index {
         this.setOrientation(true);
       }
     } else {
+      this.setSystemBars(false);
       setTimeout(() => {
         this.setOrientation(false);
         setTimeout(() => {
@@ -578,7 +632,7 @@ struct Index {
         .backgroundColor('#1A1A1A')
       }
 
-      if (this.isFullscreen) {
+      if (this.isFullscreen && this.showExit) {
         Button('退出全屏')
           .fontSize(12)
           .fontColor('#FFFFFF')
@@ -591,6 +645,7 @@ struct Index {
             this.exitFullscreen();
           })
       }
+
     }
     .width('100%')
     .height('100%')
