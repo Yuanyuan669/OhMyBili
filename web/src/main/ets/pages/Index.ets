@@ -416,9 +416,10 @@ struct Index {
         this.setOrientation(true);
       }
     } else {
-      this.setSystemBars(false);
+      this.setSystemBars(true);
       setTimeout(() => {
         this.setOrientation(false);
+        this.setSystemBars(true);
         setTimeout(() => {
           this.webShown = false;
           setTimeout(() => {
